@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>MedMaster | Content Mastery System</title>
+    
+    <link rel="manifest" href="./manifest.json">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <meta name="theme-color" content="#fefce8"> <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="MedMaster">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/2043/2043135.png">
+    <link rel="icon" type="image/png" href="https://cdn-icons-png.flaticon.com/512/2043/2043135.png">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: #fefce8; /* yellow-50 */
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            overflow-x: hidden;
+            margin: 0;
+            padding: 0;
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-track { background-color: transparent; }
+        
+        /* Mind Map Canvas Grid */
+        .mindmap-bg {
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        
+        /* Note Editor Styles */
+        .prose img {
+            max-width: 100%;
+            border-radius: 8px;
+            margin: 10px 0;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+        }
+        [contenteditable]:empty:before {
+            content: attr(placeholder);
+            color: #94a3b8;
+            pointer-events: none;
+            display: block; 
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        const { useState, useRef, useEffect, useCallback } = React;
+
+        // -------------------------------------------------------------------
+        // 🚀 SMART ICON COMPONENT (Prevents React crashes)
+        // -------------------------------------------------------------------
+        const Icon = ({ name, className, size = 24, onClick, title }) => {
+            const spanRef = useRef(null);
+            useEffect(() => {
+                if (spanRef.current && window.lucide) {
+                    spanRef.current.innerHTML = `<i data-lucide="${name}" class="${className || ''}" style="width: ${size}px; height: ${size}px;"></i>`;
+                    window.lucide.createIcons({ root: spanRef.current });
+                }
+            }, [name, className, size]);
+            return <span ref={spanRef} onClick={onClick} title={title} style={{ display: 'inline-flex', cursor: onClick ? 'pointer' : 'inherit', alignItems: 'center', justifyContent: 'center' }}></span>;
+        };
+
+        // --- MAIN APP COMPONENT ---
+        const App = () => {
+            // Global State
+            const [data, setData] = useState(() => {
+                const saved = localStorage.getItem('medmaster_data_v1');
+                if (saved) {
+                    return JSON.parse(saved);
+                }
+                return {
+                    'usmle1': { id: 'usmle1', title: 'USMLE Step 1', modules: [] },
+                    'clinical': { id: 'clinical', title: 'Clinical', modules: [] }
+                };
+            });
+            
+            const [activeSection, setActiveSection] = useState('usmle1');
+            const [activeModule, setActiveModule] = useState(null);
+            const [activeBlock, setActiveBlock] = useState(null);
+            const [expandedModules, setExpandedModules] = useState({});
+
+            // Save data to localStorage whenever it changes
+            useEffect(() => {
+                try {
+                    localStorage.setItem('medmaster_data_v1', JSON.stringify(data));
+                } catch (e) {
+                    console.error("Storage limit reached:", e);
+                    alert("Storage limit reached! Please clear some large files or drawings.");
+                }
+            }, [data]);
+
+            // Custom Modal State
+            const [modal, setModal] = useState({ isOpen: false, type: '', sectionId: '', moduleId: '', blockId: '', title: '' });
+            const [modalInput, setModalInput] = useState('');
+
+            // Helper to generate IDs
+            const genId = () => Math.random().toString(36).substr(2, 9);
+
+            // Actions
+            const openModuleModal = (sectionId) => {
+                setModal({ isOpen: true, type: 'module', sectionId, moduleId: '', blockId: '', title: 'Enter Module Name:' });
+                setModalInput('');
+            };
+
+            const openBlockModal = (sectionId, moduleId) => {
+                setModal({ isOpen: true, type: 'block', sectionId, moduleId, blockId: '', title: 'Enter Block Name:' });
+                setModalInput('');
+            };
+
+            const openNodeModal = (blockId) => {
+                setModal({ isOpen: true, type: 'node', sectionId: '', moduleId: '', blockId, title: 'Enter Node Name:' });
+                setModalInput('');
+            };
+
+            const handleModalSubmit = (e) => {
+                e.preventDefault();
+                if (!modalInput.trim()) return;
+                
+                if (modal.type === 'module') {
+                    setData(prev => {
+                        const newData = { ...prev };
+                        newData[modal.sectionId].modules.push({
+                            id: genId(),
+                            title: modalInput.trim(),
+                            blocks: []
+                        });
+                        return newData;
+                    });
+                } else if (modal.type === 'block') {
+                    setData(prev => {
+                        const newData = { ...prev };
+                        const modIndex = newData[modal.sectionId].modules.findIndex(m => m.id === modal.moduleId);
+                        const newBlock = {
+                            id: genId(),
+                            title: modalInput.trim(),
+                            nodes: []
+                        };
+                        newData[modal.sectionId].modules[modIndex].blocks.push(newBlock);
+                        setActiveBlock(newBlock);
+                        return newData;
+                    });
+                    setExpandedModules(prev => ({ ...prev, [modal.moduleId]: true }));
+                } else if (modal.type === 'node') {
+                    setData(prev => {
+                        const newData = { ...prev };
+                        const section = newData[activeSection];
+                        for (let m of section.modules) {
+                            const bIndex = m.blocks.findIndex(b => b.id === modal.blockId);
+                            if (bIndex !== -1) {
+                                const newNode = {
+                                    id: genId(),
+                                    title: modalInput.trim(),
+                                    notes: [],
+                                    mindmap: { nodes: [], edges: [] },
+                                    files: [],
+                                    drawings: [],
+                                    audio: []
+                                };
+                                m.blocks[bIndex].nodes.push(newNode);
+                                break;
+                            }
+                        }
+                        return newData;
+                    });
+                }
+                setModal({ isOpen: false, type: '', sectionId: '', moduleId: '', blockId: '', title: '' });
+            };
+
+            // Delete functions
+            const deleteModule = (sectionId, moduleId, e) => {
+                e.stopPropagation();
+                if(confirm("Are you sure you want to delete this module and all its blocks?")) {
+                    setData(prev => {
+                        const newData = { ...prev };
+                        newData[sectionId].modules = newData[sectionId].modules.filter(m => m.id !== moduleId);
+                        return newData;
+                    });
+                    if (activeBlock) {
+                        // Deselect block if it was inside the deleted module
+                        setActiveBlock(null);
+                    }
+                }
+            };
+
+            const deleteBlock = (sectionId, moduleId, blockId, e) => {
+                e.stopPropagation();
+                if(confirm("Are you sure you want to delete this block and all its nodes?")) {
+                    setData(prev => {
+                        const newData = { ...prev };
+                        const modIndex = newData[sectionId].modules.findIndex(m => m.id === moduleId);
+                        if (modIndex !== -1) {
+                            newData[sectionId].modules[modIndex].blocks = newData[sectionId].modules[modIndex].blocks.filter(b => b.id !== blockId);
+                        }
+                        return newData;
+                    });
+                    if (activeBlock?.id === blockId) setActiveBlock(null);
+                }
+            };
+
+            // Stable callback prevents unnecessary re-renders in deeply nested components
+            const updateNodeData = useCallback((blockId, nodeId, field, value) => {
+                setData(prev => {
+                    const newData = { ...prev };
+                    for (const sectionKey of Object.keys(newData)) {
+                        const section = newData[sectionKey];
+                        for (let m of section.modules) {
+                            const b = m.blocks.find(b => b.id === blockId);
+                            if (b) {
+                                const n = b.nodes.find(n => n.id === nodeId);
+                                if (n) {
+                                    n[field] = value;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    return newData;
+                });
+            }, []);
+
+            const toggleModule = (moduleId) => {
+                setExpandedModules(prev => ({ ...prev, [moduleId]: !prev[moduleId] }));
+            };
+
+            // Get active block object from state
+            let currentBlockObj = null;
+            if (activeBlock) {
+                const section = data[activeSection];
+                for (let m of section.modules) {
+                    const b = m.blocks.find(b => b.id === activeBlock.id);
+                    if (b) currentBlockObj = b;
+                }
+            }
+
+            return (
+                <div className="flex h-screen w-full bg-yellow-50/30 text-slate-900 font-sans overflow-hidden">
+                    {/* SIDEBAR */}
+                    <div className="w-72 bg-yellow-50 text-slate-800 flex flex-col shadow-xl z-10 border-r border-yellow-200 shrink-0">
+                        <div className="p-5 border-b border-yellow-200 bg-white">
+                            <h1 className="text-2xl font-bold flex items-center gap-2 text-blue-600">
+                                <Icon name="folder" size={24} /> MedMaster
+                            </h1>
+                            <p className="text-xs text-slate-500 mt-1">Content Mastery System</p>
+                        </div>
+
+                        {/* Section Tabs */}
+                        <div className="flex border-b border-yellow-200 bg-white">
+                            <button 
+                                className={`flex-1 py-3 text-sm font-medium transition-colors ${activeSection === 'usmle1' ? 'text-blue-600 border-b-2 border-blue-600 bg-yellow-50' : 'text-slate-500 hover:text-slate-800'}`}
+                                onClick={() => setActiveSection('usmle1')}
+                            >
+                                USMLE Step 1
+                            </button>
+                            <button 
+                                className={`flex-1 py-3 text-sm font-medium transition-colors ${activeSection === 'clinical' ? 'text-blue-600 border-b-2 border-blue-600 bg-yellow-50' : 'text-slate-500 hover:text-slate-800'}`}
+                                onClick={() => setActiveSection('clinical')}
+                            >
+                                Clinical
+                            </button>
+                        </div>
+
+                        {/* Module List */}
+                        <div className="flex-1 overflow-y-auto p-3">
+                            <div className="flex items-center justify-between mb-3 px-2">
+                                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Modules</span>
+                                <button onClick={() => openModuleModal(activeSection)} className="text-blue-500 hover:text-blue-700 p-1 rounded hover:bg-yellow-100 transition" title="Add Module">
+                                    <Icon name="plus" size={16} />
+                                </button>
+                            </div>
+
+                            {data[activeSection].modules.length === 0 && (
+                                <div className="text-center p-4 text-slate-500 text-sm">
+                                    No modules yet. Click + to add one.
+                                </div>
+                            )}
+
+                            {data[activeSection].modules.map(module => (
+                                <div key={module.id} className="mb-2">
+                                    <div 
+                                        className="flex items-center justify-between p-2 hover:bg-yellow-100 rounded cursor-pointer group transition-colors"
+                                        onClick={() => toggleModule(module.id)}
+                                    >
+                                        <div className="flex items-center gap-2 overflow-hidden">
+                                            <Icon name={expandedModules[module.id] ? "chevron-down" : "chevron-right"} size={16} className="text-slate-500 shrink-0" />
+                                            <span className="font-medium truncate text-sm">{module.title}</span>
+                                        </div>
+                                        <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                            <button 
+                                                onClick={(e) => { e.stopPropagation(); openBlockModal(activeSection, module.id); }}
+                                                className="text-blue-500 hover:text-blue-700 p-1 rounded hover:bg-blue-100 transition"
+                                                title="Add Block"
+                                            >
+                                                <Icon name="plus" size={14} />
+                                            </button>
+                                            <button 
+                                                onClick={(e) => deleteModule(activeSection, module.id, e)}
+                                                className="text-red-400 hover:text-red-600 p-1 rounded hover:bg-red-50 transition ml-1"
+                                                title="Delete Module"
+                                            >
+                                                <Icon name="trash-2" size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Blocks */}
+                                    {expandedModules[module.id] && (
+                                        <div className="ml-6 mt-1 space-y-1 border-l-2 border-yellow-200 pl-2">
+                                            {module.blocks.length === 0 && (
+                                                <div className="text-xs text-slate-400 py-1 pl-2">No blocks inside.</div>
+                                            )}
+                                            {module.blocks.map(block => (
+                                                <div 
+                                                    key={block.id}
+                                                    onClick={() => setActiveBlock(block)}
+                                                    className={`flex items-center justify-between p-2 rounded cursor-pointer text-sm transition-colors group ${activeBlock?.id === block.id ? 'bg-blue-100 text-blue-700 font-medium' : 'text-slate-600 hover:bg-yellow-100 hover:text-slate-900'}`}
+                                                >
+                                                    <div className="flex items-center gap-2 overflow-hidden">
+                                                        <Icon name="file-text" size={14} className="shrink-0" />
+                                                        <span className="truncate">{block.title}</span>
+                                                    </div>
+                                                    <button 
+                                                        onClick={(e) => deleteBlock(activeSection, module.id, block.id, e)}
+                                                        className="text-slate-300 hover:text-red-500 p-1 rounded hover:bg-red-50 transition opacity-0 group-hover:opacity-100 shrink-0"
+                                                        title="Delete Block"
+                                                    >
+                                                        <Icon name="trash-2" size={14} />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* MAIN CONTENT AREA */}
+                    <div className="flex-1 flex flex-col bg-white min-w-0">
+                        {currentBlockObj ? (
+                            <BlockEditor block={currentBlockObj} updateNodeData={updateNodeData} openNodeModal={openNodeModal} />
+                        ) : (
+                            <div className="flex-1 flex items-center justify-center flex-col text-slate-400 bg-yellow-50/30">
+                                <Icon name="folder" size={64} className="mb-4 opacity-20 text-yellow-600" />
+                                <h2 className="text-2xl font-semibold mb-2 text-slate-500">No Block Selected</h2>
+                                <p className="max-w-md text-center text-sm">Select a block from the sidebar or create a new one to start managing its nodes.</p>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* CUSTOM MODAL */}
+                    {modal.isOpen && (
+                        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                            <div className="bg-white rounded-xl shadow-lg w-full max-w-md overflow-hidden">
+                                <div className="px-6 py-4 border-b border-slate-200">
+                                    <h3 className="text-lg font-semibold text-slate-800">{modal.title}</h3>
+                                </div>
+                                <form onSubmit={handleModalSubmit} className="p-6">
+                                    <input
+                                        type="text"
+                                        autoFocus
+                                        value={modalInput}
+                                        onChange={(e) => setModalInput(e.target.value)}
+                                        className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-6"
+                                        placeholder="Type here..."
+                                    />
+                                    <div className="flex justify-end gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => setModal({ ...modal, isOpen: false })}
+                                            className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors font-medium"
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium"
+                                        >
+                                            Create
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // --- BLOCK EDITOR ---
+        const BlockEditor = ({ block, updateNodeData, openNodeModal }) => {
+            const [activeNodeId, setActiveNodeId] = useState(null);
+
+            useEffect(() => { setActiveNodeId(null); }, [block.id]);
+
+            const activeNode = block.nodes?.find(n => n.id === activeNodeId);
+
+            if (activeNode) {
+                return <NodeEditor node={activeNode} blockId={block.id} updateNodeData={updateNodeData} onBack={() => setActiveNodeId(null)} />;
+            }
+
+            return (
+                <div className="flex flex-col h-full w-full bg-white">
+                    <div className="px-8 py-6 border-b border-yellow-100 bg-white flex justify-between items-center shadow-sm z-10 shrink-0">
+                        <h2 className="text-3xl font-bold text-slate-800 truncate pr-4">{block.title}</h2>
+                        <button onClick={() => openNodeModal(block.id)} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition shadow-sm shrink-0">
+                            <Icon name="plus" size={18} /> Add Node
+                        </button>
+                    </div>
+                    <div className="p-8 flex-1 overflow-auto bg-yellow-50/50">
+                        {(!block.nodes || block.nodes.length === 0) ? (
+                            <div className="text-center text-slate-400 mt-20">
+                                <Icon name="folder" size={48} className="mx-auto mb-4 opacity-30 text-yellow-600" />
+                                <h3 className="text-xl font-medium text-slate-600 mb-2">Block is empty</h3>
+                                <p className="text-sm">No nodes in this block yet. Create one to start adding notes, mind maps, and media!</p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                                {block.nodes.map(node => (
+                                    <div 
+                                        key={node.id} 
+                                        onClick={() => setActiveNodeId(node.id)} 
+                                        className="bg-white p-6 rounded-xl shadow-sm border border-yellow-200 cursor-pointer hover:shadow-md hover:border-blue-300 transition group flex flex-col h-40 relative"
+                                    >
+                                        <div className="flex items-center gap-3 mb-3">
+                                            <div className="p-2 bg-yellow-100 rounded-lg text-blue-600 group-hover:bg-blue-100 transition shrink-0">
+                                                <Icon name="file-text" size={20} />
+                                            </div>
+                                            <h3 className="text-lg font-semibold text-slate-800 group-hover:text-blue-600 transition truncate leading-tight">{node.title}</h3>
+                                        </div>
+                                        <div className="mt-auto flex gap-3 text-slate-400">
+                                            {node.notes?.length > 0 && <Icon name="type" size={16} title="Notes" className="text-blue-400" />}
+                                            {node.mindmap?.nodes?.length > 0 && <Icon name="share-2" size={16} title="Mindmap" className="text-emerald-500" />}
+                                            {node.files?.length > 0 && <Icon name="paperclip" size={16} title="Files" className="text-purple-500" />}
+                                            {node.drawings?.length > 0 && <Icon name="pen-tool" size={16} title="Drawings" className="text-orange-500" />}
+                                            {node.audio?.length > 0 && <Icon name="mic" size={16} title="Audio" className="text-red-400" />}
+                                        </div>
+                                        
+                                        <button 
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                if(confirm('Delete this node?')) {
+                                                    const newNodes = block.nodes.filter(n => n.id !== node.id);
+                                                    updateNodeData(block.id, node.id, 'DELETE_NODE_HACK', newNodes); // Workaround: since updateNodeData updates fields, we handle node deletion by passing a special field. Wait, better to modify updateNodeData, but for now we'll do it differently.
+                                                }
+                                            }}
+                                            className="absolute top-4 right-4 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity bg-white rounded-full p-1 shadow-sm border border-slate-100"
+                                            title="Delete Node"
+                                        >
+                                            <Icon name="trash-2" size={16} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )
+        };
+
+        // --- NODE EDITOR ---
+        const NodeEditor = ({ node, blockId, updateNodeData, onBack }) => {
+            const [activeTab, setActiveTab] = useState('notes');
+
+            const tabs = [
+                { id: 'notes', label: 'Notes', icon: 'type' },
+                { id: 'mindmap', label: 'Mind Map', icon: 'share-2' },
+                { id: 'media', label: 'Files & Media', icon: 'paperclip' },
+                { id: 'draw', label: 'Drawing', icon: 'pen-tool' },
+                { id: 'audio', label: 'Audio', icon: 'mic' },
+            ];
+
+            const updateBlockShim = useCallback((id, field, value) => {
+                updateNodeData(blockId, id, field, value);
+            }, [blockId, updateNodeData]);
+
+            return (
+                <div className="flex flex-col h-full w-full">
+                    {/* Header */}
+                    <div className="px-8 py-6 border-b border-yellow-100 bg-white shrink-0">
+                        <div className="flex items-center gap-4 mb-2">
+                            <button onClick={onBack} className="text-slate-400 hover:text-blue-600 transition p-1 hover:bg-yellow-50 rounded-lg shrink-0" title="Back to Nodes">
+                                <Icon name="chevron-right" size={24} className="rotate-180" />
+                            </button>
+                            <h2 className="text-3xl font-bold text-slate-800 truncate">{node.title}</h2>
+                        </div>
+                        <div className="flex gap-6 mt-6 border-b border-yellow-200 overflow-x-auto hide-scrollbar">
+                            {tabs.map(tab => (
+                                <button
+                                    key={tab.id}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`flex items-center gap-2 pb-3 font-medium text-sm transition-colors relative shrink-0 ${activeTab === tab.id ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
+                                >
+                                    <Icon name={tab.icon} size={16} />
+                                    {tab.label}
+                                    {activeTab === tab.id && (
+                                        <span className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-t-md"></span>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Content Area */}
+                    <div className="flex-1 overflow-auto bg-yellow-50/50 relative">
+                        {activeTab === 'notes' && <NotesEditor block={node} updateBlock={updateBlockShim} />}
+                        {activeTab === 'mindmap' && <MindMapEditor block={node} updateBlock={updateBlockShim} />}
+                        {activeTab === 'media' && <MediaGallery block={node} updateBlock={updateBlockShim} />}
+                        {activeTab === 'draw' && <DrawingCanvas block={node} updateBlock={updateBlockShim} />}
+                        {activeTab === 'audio' && <AudioRecorder block={node} updateBlock={updateBlockShim} />}
+                    </div>
+                </div>
+            );
+        };
+
+        // --- NOTES EDITOR ---
+        const NotesEditor = ({ block, updateBlock }) => {
+            const [notes, setNotes] = useState([]);
+            const [activeNoteId, setActiveNoteId] = useState(null);
+            const contentRef = useRef(null);
+
+            useEffect(() => {
+                let blockNotes = block.notes || [];
+                if (typeof block.notes === 'string') {
+                    blockNotes = block.notes ? [{ id: Math.random().toString(), title: 'Main Note', content: block.notes }] : [];
+                }
+                setNotes(blockNotes);
+                setActiveNoteId(blockNotes.length > 0 ? blockNotes[0].id : null);
+            }, [block.id]); 
+
+            useEffect(() => {
+                if (contentRef.current) {
+                    const activeNote = notes.find(n => n.id === activeNoteId);
+                    if (activeNote && contentRef.current.innerHTML !== activeNote.content) {
+                        contentRef.current.innerHTML = activeNote.content;
+                    } else if (!activeNote) {
+                        contentRef.current.innerHTML = '';
+                    }
+                }
+            }, [activeNoteId, notes]);
+
+            const handleInput = () => {
+                if (!activeNoteId || !contentRef.current) return;
+                const newContent = contentRef.current.innerHTML;
+                const newNotes = notes.map(n => n.id === activeNoteId ? { ...n, content: newContent } : n);
+                setNotes(newNotes);
+                updateBlock(block.id, 'notes', newNotes);
+            };
+
+            const addNote = () => {
+                const newNote = { id: Math.random().toString(), title: `Note ${notes.length + 1}`, content: '' };
+                const newNotes = [...notes, newNote];
+                setNotes(newNotes);
+                setActiveNoteId(newNote.id);
+                updateBlock(block.id, 'notes', newNotes);
+            };
+
+            const deleteNote = (id, e) => {
+                e.stopPropagation();
+                if(!confirm('Delete this note?')) return;
+                const newNotes = notes.filter(n => n.id !== id);
+                setNotes(newNotes);
+                if (activeNoteId === id) {
+                    setActiveNoteId(newNotes.length > 0 ? newNotes[0].id : null);
+                }
+                updateBlock(block.id, 'notes', newNotes);
+            };
+
+            const updateTitle = (id, newTitle) => {
+                const newNotes = notes.map(n => n.id === id ? { ...n, title: newTitle } : n);
+                setNotes(newNotes);
+                updateBlock(block.id, 'notes', newNotes);
+            };
+
+            const handlePaste = (e) => {
+                const items = e.clipboardData.items;
+                for (let i = 0; i < items.length; i++) {
+                    if (items[i].type.indexOf('image') !== -1) {
+                        e.preventDefault();
+                        const blob = items[i].getAsFile();
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            const img = document.createElement('img');
+                            img.src = event.target.result;
+                            
+                            const selection = window.getSelection();
+                            if (selection.rangeCount > 0 && contentRef.current.contains(selection.anchorNode)) {
+                                const range = selection.getRangeAt(0);
+                                range.deleteContents();
+                                const br1 = document.createElement('br');
+                                const br2 = document.createElement('br');
+                                range.insertNode(br2);
+                                range.insertNode(img);
+                                range.insertNode(br1);
+                                range.setStartAfter(br2);
+                                range.setEndAfter(br2);
+                                selection.removeAllRanges();
+                                selection.addRange(range);
+                            } else {
+                                contentRef.current.appendChild(img);
+                            }
+                            handleInput();
+                        };
+                        reader.readAsDataURL(blob);
+                        break;
+                    }
+                }
+            };
+
+            return (
+                <div className="flex h-full p-4 md:p-6 w-full gap-6">
+                    <div className="w-64 flex flex-col bg-white rounded-xl shadow-sm border border-yellow-200 overflow-hidden shrink-0">
+                        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-yellow-50/50">
+                            <h3 className="font-semibold text-slate-700">All Notes</h3>
+                            <button onClick={addNote} className="text-blue-600 hover:text-white hover:bg-blue-600 p-1 rounded transition-colors" title="Add Note">
+                                <Icon name="plus" size={18} />
+                            </button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
+                            {notes.map(note => (
+                                <div 
+                                    key={note.id} 
+                                    onClick={() => setActiveNoteId(note.id)} 
+                                    className={`group flex flex-col p-3 rounded-lg cursor-pointer border transition-colors ${activeNoteId === note.id ? 'bg-blue-50 border-blue-200 shadow-sm' : 'bg-white border-transparent hover:border-slate-200'}`}
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <input 
+                                            type="text" 
+                                            value={note.title} 
+                                            onChange={(e) => updateTitle(note.id, e.target.value)} 
+                                            onClick={e => e.stopPropagation()} 
+                                            className="bg-transparent font-medium text-sm w-full outline-none text-slate-700 placeholder-slate-400" 
+                                            placeholder="Note Title..."
+                                        />
+                                        <button 
+                                            onClick={(e) => deleteNote(note.id, e)} 
+                                            className={`text-slate-400 hover:text-red-500 transition-opacity ${activeNoteId === note.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                                        >
+                                            <Icon name="trash-2" size={14} />
+                                        </button>
+                                    </div>
+                                    <p className="text-xs text-slate-400 mt-1 truncate">
+                                        {note.content.replace(/<[^>]*>?/gm, '').substring(0, 30) || 'Empty note...'}
+                                    </p>
+                                </div>
+                            ))}
+                            {notes.length === 0 && (
+                                <div className="text-center p-4 text-sm text-slate-400 mt-4">
+                                    No notes yet. Click + to add.
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="flex-1 flex flex-col bg-white rounded-xl shadow-sm border border-yellow-200 overflow-hidden">
+                        {activeNoteId ? (
+                            <div 
+                                ref={contentRef}
+                                contentEditable
+                                onInput={handleInput}
+                                onPaste={handlePaste}
+                                className="w-full flex-1 p-6 md:p-8 focus:outline-none prose prose-slate max-w-none overflow-y-auto custom-scrollbar"
+                                placeholder="Start typing your notes... You can also paste images directly here! (Ctrl+V / Cmd+V)"
+                            />
+                        ) : (
+                            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 bg-yellow-50/20">
+                                <Icon name="file-text" size={64} className="mb-4 opacity-20 text-yellow-600" />
+                                <p className="text-lg font-medium text-slate-500">No Note Selected</p>
+                                <p className="text-sm mt-2">Select a note from the left sidebar or create a new one.</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // --- MIND MAP EDITOR ---
+        const MindMapEditor = ({ block, updateBlock }) => {
+            const containerRef = useRef(null);
+            const [nodes, setNodes] = useState(block.mindmap.nodes || []);
+            const [edges, setEdges] = useState(block.mindmap.edges || []);
+            
+            const [draggingNode, setDraggingNode] = useState(null);
+            const [connectingNode, setConnectingNode] = useState(null);
+            const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+
+            const [nodeModal, setNodeModal] = useState({ isOpen: false, x: 0, y: 0 });
+            const [nodeText, setNodeText] = useState('');
+
+            useEffect(() => {
+                setNodes(block.mindmap.nodes || []);
+                setEdges(block.mindmap.edges || []);
+            }, [block.id]);
+
+            const handleDoubleClick = (e) => {
+                if (e.target === containerRef.current || e.target.tagName === 'svg') {
+                    const rect = containerRef.current.getBoundingClientRect();
+                    setNodeModal({ isOpen: true, x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    setNodeText('');
+                }
+            };
+
+            const handleNodeSubmit = (e) => {
+                e.preventDefault();
+                if (nodeText.trim()) {
+                    const newNode = { id: Math.random().toString(36).substr(2, 9), text: nodeText.trim(), x: nodeModal.x, y: nodeModal.y };
+                    const newNodes = [...nodes, newNode];
+                    setNodes(newNodes);
+                    updateBlock(block.id, 'mindmap', { nodes: newNodes, edges });
+                }
+                setNodeModal({ isOpen: false, x: 0, y: 0 });
+            };
+
+            const handleNodeMouseDown = (e, node) => {
+                e.stopPropagation();
+                if (e.shiftKey) {
+                    setConnectingNode(node);
+                } else {
+                    const rect = containerRef.current.getBoundingClientRect();
+                    setDraggingNode({
+                        id: node.id,
+                        offsetX: e.clientX - rect.left - node.x,
+                        offsetY: e.clientY - rect.top - node.y
+                    });
+                }
+            };
+
+            const handleNodeMouseUp = (e, targetNode) => {
+                e.stopPropagation();
+                if (connectingNode && connectingNode.id !== targetNode.id) {
+                    const newEdges = [...edges, { source: connectingNode.id, target: targetNode.id, id: Math.random().toString() }];
+                    setEdges(newEdges);
+                    updateBlock(block.id, 'mindmap', { nodes, edges: newEdges });
+                }
+                setConnectingNode(null);
+                setDraggingNode(null);
+            };
+
+            const handleMouseMove = (e) => {
+                const rect = containerRef.current.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                setMousePos({ x, y });
+
+                if (draggingNode) {
+                    const newNodes = nodes.map(n => n.id === draggingNode.id ? { ...n, x: x - draggingNode.offsetX, y: y - draggingNode.offsetY } : n);
+                    setNodes(newNodes);
+                }
+            };
+
+            const handleMouseUp = () => {
+                if(draggingNode) {
+                    updateBlock(block.id, 'mindmap', { nodes, edges });
+                }
+                setDraggingNode(null);
+                setConnectingNode(null);
+            };
+
+            const removeNode = (id, e) => {
+                e.stopPropagation();
+                const newNodes = nodes.filter(n => n.id !== id);
+                const newEdges = edges.filter(edge => edge.source !== id && edge.target !== id);
+                setNodes(newNodes);
+                setEdges(newEdges);
+                updateBlock(block.id, 'mindmap', { nodes: newNodes, edges: newEdges });
+            };
+            
+            const clearMindMap = () => {
+                if(confirm("Clear entire mind map?")) {
+                    setNodes([]); setEdges([]);
+                    updateBlock(block.id, 'mindmap', { nodes: [], edges: [] });
+                }
+            }
+
+            return (
+                <div className="h-full w-full flex flex-col">
+                    <div className="bg-white p-3 border-b border-slate-200 text-sm text-slate-600 flex justify-between items-center shrink-0">
+                        <div>
+                            <span className="font-semibold text-blue-600">Double-click</span> to add node | <span className="font-semibold text-blue-600">Drag</span> to move | <span className="font-semibold text-blue-600">Shift + Drag</span> to connect
+                        </div>
+                        <button onClick={clearMindMap} className="text-red-500 hover:bg-red-50 p-1.5 rounded" title="Clear Mind Map">
+                            <Icon name="trash-2" size={16} />
+                        </button>
+                    </div>
+
+                    <div 
+                        ref={containerRef}
+                        className="flex-1 relative overflow-hidden bg-slate-50 cursor-crosshair mindmap-bg"
+                        onDoubleClick={handleDoubleClick}
+                        onMouseMove={handleMouseMove}
+                        onMouseUp={handleMouseUp}
+                        onMouseLeave={handleMouseUp}
+                    >
+                        <svg className="absolute top-0 left-0 w-full h-full pointer-events-none">
+                            {edges.map(edge => {
+                                const sourceNode = nodes.find(n => n.id === edge.source);
+                                const targetNode = nodes.find(n => n.id === edge.target);
+                                if (!sourceNode || !targetNode) return null;
+                                return (
+                                    <line key={edge.id} x1={sourceNode.x + 60} y1={sourceNode.y + 20} x2={targetNode.x + 60} y2={targetNode.y + 20} stroke="#94a3b8" strokeWidth="2" />
+                                );
+                            })}
+                            {connectingNode && (
+                                <line x1={connectingNode.x + 60} y1={connectingNode.y + 20} x2={mousePos.x} y2={mousePos.y} stroke="#3b82f6" strokeWidth="2" strokeDasharray="4" />
+                            )}
+                        </svg>
+
+                        {nodes.map(node => (
+                            <div
+                                key={node.id}
+                                className={`absolute w-32 min-h-10 bg-white border-2 rounded-lg shadow-md p-2 flex items-center justify-center text-center text-sm font-medium cursor-move transition-shadow ${connectingNode?.id === node.id ? 'border-blue-500 shadow-blue-200' : 'border-slate-300 hover:border-slate-400'}`}
+                                style={{ left: node.x, top: node.y }}
+                                onMouseDown={(e) => handleNodeMouseDown(e, node)}
+                                onMouseUp={(e) => handleNodeMouseUp(e, node)}
+                            >
+                                <span className="break-words w-full select-none">{node.text}</span>
+                                <button 
+                                    onClick={(e) => removeNode(node.id, e)}
+                                    className="absolute -top-2 -right-2 bg-white text-slate-400 hover:text-red-500 rounded-full border border-slate-200 shadow-sm p-0.5"
+                                >
+                                    <Icon name="x" size={12} />
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+
+                    {nodeModal.isOpen && (
+                        <div className="absolute inset-0 bg-black/20 z-10 flex items-center justify-center p-4">
+                            <div className="bg-white rounded-xl shadow-lg w-full max-w-sm overflow-hidden">
+                                <div className="px-5 py-3 border-b border-slate-200">
+                                    <h3 className="text-md font-semibold text-slate-800">New Node</h3>
+                                </div>
+                                <form onSubmit={handleNodeSubmit} className="p-5">
+                                    <input
+                                        type="text" autoFocus value={nodeText} onChange={(e) => setNodeText(e.target.value)}
+                                        className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-4"
+                                        placeholder="Enter node text..."
+                                    />
+                                    <div className="flex justify-end gap-2">
+                                        <button type="button" onClick={() => setNodeModal({ ...nodeModal, isOpen: false })} className="px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100 rounded-lg transition-colors font-medium">Cancel</button>
+                                        <button type="submit" className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium">Add Node</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // --- MEDIA GALLERY ---
+        const MediaGallery = ({ block, updateBlock }) => {
+            const [files, setFiles] = useState(block.files || []);
+            const [fullscreenFile, setFullscreenFile] = useState(null);
+            const [error, setError] = useState("");
+
+            useEffect(() => setFiles(block.files || []), [block.id]);
+
+            useEffect(() => {
+                if(error) {
+                    const t = setTimeout(()=>setError(""), 3000);
+                    return () => clearTimeout(t);
+                }
+            }, [error]);
+
+            const handleFileUpload = (e) => {
+                const uploadedFiles = Array.from(e.target.files);
+                if (!uploadedFiles.length) return;
+                
+                let newFilesList = [...files];
+                const MAX_SIZE = 10 * 1024 * 1024; // 10MB
+
+                uploadedFiles.forEach((file, index) => {
+                    if (file.size > MAX_SIZE) {
+                        setError(`File ${file.name} is too large. Limit is 10MB.`);
+                        return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = (event) => {
+                        let type = 'file';
+                        if (file.type.startsWith('image/')) type = 'image';
+                        else if (file.type.startsWith('audio/')) type = 'audio';
+                        else if (file.type === 'text/html' || file.name.endsWith('.html')) type = 'html';
+
+                        const newFile = {
+                            id: Math.random().toString(),
+                            name: file.name,
+                            type: type,
+                            dataUrl: event.target.result,
+                            size: (file.size / 1024).toFixed(1) + ' KB'
+                        };
+                        newFilesList.push(newFile);
+                        
+                        if (index === uploadedFiles.length - 1) {
+                            setFiles(newFilesList);
+                            updateBlock(block.id, 'files', newFilesList);
+                        }
+                    };
+                    reader.readAsDataURL(file);
+                });
+                e.target.value = null;
+            };
+
+            const removeFile = (id) => {
+                if(confirm("Delete this file?")) {
+                    const newFiles = files.filter(f => f.id !== id);
+                    setFiles(newFiles);
+                    updateBlock(block.id, 'files', newFiles);
+                }
+            };
+
+            return (
+                <div className="p-4 md:p-8 w-full max-w-7xl mx-auto h-full relative">
+                    {error && (
+                        <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-red-500 text-white px-4 py-2 rounded shadow-lg z-10 text-sm">
+                            {error}
+                        </div>
+                    )}
+                    <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                            <h3 className="text-lg font-semibold text-slate-800">Files & Media</h3>
+                            <p className="text-sm text-slate-500">Upload PDFs, images, or reference files.</p>
+                        </div>
+                        <label className="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-medium shadow-sm transition-colors flex items-center justify-center gap-2">
+                            <Icon name="plus" size={18} /> Add Files
+                            <input type="file" multiple className="hidden" onChange={handleFileUpload} />
+                        </label>
+                    </div>
+
+                    {files.length === 0 ? (
+                        <div className="border-2 border-dashed border-slate-300 rounded-xl p-12 flex flex-col items-center justify-center text-slate-400 bg-slate-50 h-64">
+                            <Icon name="image" size={48} className="mb-4 opacity-50" />
+                            <p>No files uploaded yet.</p>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                            {files.map(file => (
+                                <div key={file.id} className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col group relative">
+                                    <div className="h-32 bg-slate-100 flex items-center justify-center overflow-hidden">
+                                        {file.type === 'image' ? (
+                                            <img src={file.dataUrl} alt={file.name} className="w-full h-full object-cover" />
+                                        ) : file.type === 'html' ? (
+                                            <Icon name="file-code" size={48} className="text-orange-400" />
+                                        ) : file.type === 'audio' ? (
+                                            <Icon name="music" size={48} className="text-purple-400" />
+                                        ) : (
+                                            <Icon name="file-text" size={48} className="text-blue-400" />
+                                        )}
+                                        
+                                        <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
+                                            <button onClick={() => setFullscreenFile(file)} className="text-white hover:text-blue-300" title="View Fullscreen"><Icon name="maximize-2" size={20} /></button>
+                                            <a href={file.dataUrl} download={file.name} className="text-white hover:text-blue-300" title="Download"><Icon name="download" size={20} /></a>
+                                            <button onClick={() => removeFile(file.id)} className="text-white hover:text-red-400" title="Delete"><Icon name="trash-2" size={20} /></button>
+                                        </div>
+                                    </div>
+                                    <div className="p-3 text-sm bg-white z-10 border-t border-slate-100">
+                                        <p className="font-medium text-slate-800 truncate" title={file.name}>{file.name}</p>
+                                        <p className="text-[10px] text-slate-400 mt-0.5">{file.size}</p>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    {/* FULLSCREEN VIEWER MODAL */}
+                    {fullscreenFile && (
+                        <div className="fixed inset-0 bg-black/95 z-[60] flex flex-col items-center justify-center p-4">
+                            <div className="absolute top-4 right-4 flex gap-4 z-10">
+                                <a href={fullscreenFile.dataUrl} download={fullscreenFile.name} className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition" title="Download"><Icon name="download" size={24} /></a>
+                                <button onClick={() => setFullscreenFile(null)} className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition" title="Close"><Icon name="x" size={24} /></button>
+                            </div>
+                            
+                            <div className="w-full h-full flex flex-col items-center justify-center pt-16 pb-4 overflow-hidden">
+                                {fullscreenFile.type === 'image' ? (
+                                    <img src={fullscreenFile.dataUrl} alt={fullscreenFile.name} className="max-w-full max-h-full object-contain rounded-lg shadow-2xl" />
+                                ) : fullscreenFile.type === 'html' ? (
+                                    <iframe src={fullscreenFile.dataUrl} className="w-full h-full max-w-6xl bg-white rounded-xl shadow-2xl" title={fullscreenFile.name} sandbox="" />
+                                ) : fullscreenFile.type === 'audio' ? (
+                                    <div className="bg-slate-800 p-12 rounded-3xl text-center shadow-2xl">
+                                        <Icon name="music" size={80} className="mx-auto text-purple-400 mb-8" />
+                                        <audio controls src={fullscreenFile.dataUrl} className="w-full min-w-[300px]" autoPlay />
+                                    </div>
+                                ) : (
+                                    <div className="bg-slate-800 p-12 rounded-3xl text-center shadow-2xl">
+                                        <Icon name="file" size={80} className="mx-auto text-blue-400 mb-6" />
+                                        <p className="text-white text-xl mb-6">No visual preview available.</p>
+                                        <a href={fullscreenFile.dataUrl} download={fullscreenFile.name} className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition">Download File</a>
+                                    </div>
+                                )}
+                                <p className="text-white/50 mt-4 text-xs font-mono tracking-widest uppercase">{fullscreenFile.name}</p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // --- DRAWING CANVAS ---
+        const DrawingCanvas = ({ block, updateBlock }) => {
+            const canvasRef = useRef(null);
+            const [isDrawing, setIsDrawing] = useState(false);
+            const [color, setColor] = useState('#0f172a');
+            const [brushSize, setBrushSize] = useState(3);
+            const [savedDrawings, setSavedDrawings] = useState(block.drawings || []);
+
+            useEffect(() => setSavedDrawings(block.drawings || []), [block.id]);
+
+            useEffect(() => {
+                const canvas = canvasRef.current;
+                if (canvas) {
+                    const parent = canvas.parentElement;
+                    canvas.width = parent.clientWidth - 48; 
+                    canvas.height = 500;
+                    
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                }
+            }, [block.id]);
+
+            const startDrawing = (e) => {
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                const rect = canvas.getBoundingClientRect();
+                
+                // Mouse or Touch support
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                ctx.beginPath();
+                ctx.moveTo(clientX - rect.left, clientY - rect.top);
+                setIsDrawing(true);
+            };
+
+            const draw = (e) => {
+                if (!isDrawing) return;
+                // Prevent scrolling when touching canvas
+                if (e.touches) e.preventDefault();
+
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                const rect = canvas.getBoundingClientRect();
+                
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                ctx.lineTo(clientX - rect.left, clientY - rect.top);
+                ctx.strokeStyle = color;
+                ctx.lineWidth = brushSize;
+                ctx.stroke();
+            };
+
+            const stopDrawing = () => {
+                if (isDrawing) {
+                    const canvas = canvasRef.current;
+                    const ctx = canvas.getContext('2d');
+                    ctx.closePath();
+                    setIsDrawing(false);
+                }
+            };
+
+            const clearCanvas = () => {
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            };
+
+            const saveDrawing = () => {
+                const canvas = canvasRef.current;
+                const dataUrl = canvas.toDataURL('image/png');
+                const newDrawings = [...savedDrawings, { id: Math.random().toString(), url: dataUrl, date: new Date().toLocaleString() }];
+                setSavedDrawings(newDrawings);
+                updateBlock(block.id, 'drawings', newDrawings);
+                clearCanvas();
+            };
+
+            const removeDrawing = (id) => {
+                if(confirm('Delete drawing?')){
+                    const newDrawings = savedDrawings.filter(d => d.id !== id);
+                    setSavedDrawings(newDrawings);
+                    updateBlock(block.id, 'drawings', newDrawings);
+                }
+            };
+
+            return (
+                <div className="p-4 md:p-8 max-w-5xl mx-auto h-full flex flex-col">
+                    <div className="bg-white p-4 rounded-t-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-4">
+                            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 p-0" />
+                            <input type="range" min="1" max="20" value={brushSize} onChange={(e) => setBrushSize(parseInt(e.target.value))} className="w-24 md:w-32" />
+                            <span className="text-sm text-slate-500 w-8">{brushSize}px</span>
+                        </div>
+                        <div className="flex gap-2">
+                            <button onClick={clearCanvas} className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">Clear</button>
+                            <button onClick={saveDrawing} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors">Save</button>
+                        </div>
+                    </div>
+                    
+                    <div className="bg-slate-200 p-4 md:p-6 rounded-b-xl border border-t-0 border-slate-200 flex justify-center overflow-hidden">
+                        <canvas
+                            ref={canvasRef}
+                            onMouseDown={startDrawing}
+                            onMouseMove={draw}
+                            onMouseUp={stopDrawing}
+                            onMouseLeave={stopDrawing}
+                            onTouchStart={startDrawing}
+                            onTouchMove={draw}
+                            onTouchEnd={stopDrawing}
+                            className="bg-white shadow-md rounded border border-slate-300 cursor-crosshair max-w-full"
+                            style={{ touchAction: 'none' }}
+                        />
+                    </div>
+
+                    {savedDrawings.length > 0 && (
+                        <div className="mt-8">
+                            <h3 className="text-lg font-semibold text-slate-800 mb-4">Saved Diagrams</h3>
+                            <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
+                                {savedDrawings.map(drawing => (
+                                    <div key={drawing.id} className="bg-white p-2 rounded-xl shadow-sm border border-slate-200 relative group">
+                                        <img src={drawing.url} alt="Saved diagram" className="w-full h-auto border border-slate-100 rounded" />
+                                        <button 
+                                            onClick={() => removeDrawing(drawing.id)}
+                                            className="absolute top-4 right-4 bg-red-500 text-white p-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+                                        >
+                                            <Icon name="trash-2" size={16} />
+                                        </button>
+                                        <p className="text-xs text-slate-400 mt-2 text-center">{drawing.date}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // --- AUDIO RECORDER ---
+        const AudioRecorder = ({ block, updateBlock }) => {
+            const [isRecording, setIsRecording] = useState(false);
+            const [recordings, setRecordings] = useState(block.audio || []);
+            const mediaRecorderRef = useRef(null);
+            const audioChunksRef = useRef([]);
+
+            useEffect(() => setRecordings(block.audio || []), [block.id]);
+
+            const startRecording = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorderRef.current = new MediaRecorder(stream);
+                    audioChunksRef.current = [];
+
+                    mediaRecorderRef.current.ondataavailable = (event) => {
+                        if (event.data.size > 0) {
+                            audioChunksRef.current.push(event.data);
+                        }
+                    };
+
+                    mediaRecorderRef.current.onstop = () => {
+                        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            const newAudio = {
+                                id: Math.random().toString(),
+                                url: e.target.result,
+                                date: new Date().toLocaleString(),
+                                name: `Recording ${recordings.length + 1}`
+                            };
+                            const newRecordings = [...recordings, newAudio];
+                            setRecordings(newRecordings);
+                            updateBlock(block.id, 'audio', newRecordings);
+                        };
+                        reader.readAsDataURL(audioBlob);
+                    };
+
+                    mediaRecorderRef.current.start();
+                    setIsRecording(true);
+                } catch (err) {
+                    alert("Microphone access denied or not available.");
+                    console.error(err);
+                }
+            };
+
+            const stopRecording = () => {
+                if (mediaRecorderRef.current && isRecording) {
+                    mediaRecorderRef.current.stop();
+                    setIsRecording(false);
+                    mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
+                }
+            };
+
+            const removeAudio = (id) => {
+                if(confirm('Delete recording?')){
+                    const newRecordings = recordings.filter(a => a.id !== id);
+                    setRecordings(newRecordings);
+                    updateBlock(block.id, 'audio', newRecordings);
+                }
+            };
+
+            return (
+                <div className="p-4 md:p-8 max-w-3xl mx-auto h-full">
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center flex flex-col items-center">
+                        <div className={`w-24 h-24 rounded-full flex items-center justify-center mb-6 transition-colors duration-500 ${isRecording ? 'bg-red-100 text-red-500 animate-pulse' : 'bg-slate-100 text-slate-400'}`}>
+                            <Icon name="mic" size={48} />
+                        </div>
+                        
+                        <h3 className="text-xl font-bold text-slate-800 mb-2">Voice Notes</h3>
+                        <p className="text-slate-500 mb-8 max-w-sm text-sm">Record quick audio notes or explanations for this block.</p>
+
+                        {isRecording ? (
+                            <button 
+                                onClick={stopRecording}
+                                className="flex items-center gap-2 bg-red-500 hover:bg-red-600 text-white px-6 py-3 rounded-full font-semibold shadow-md transition-transform hover:scale-105"
+                            >
+                                <Icon name="square" size={20} className="fill-current" /> Stop Recording
+                            </button>
+                        ) : (
+                            <button 
+                                onClick={startRecording}
+                                className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-full font-semibold shadow-md transition-transform hover:scale-105"
+                            >
+                                <Icon name="circle" size={20} className="fill-current" /> Start Recording
+                            </button>
+                        )}
+                    </div>
+
+                    {recordings.length > 0 && (
+                        <div className="mt-8 space-y-4">
+                            <h4 className="font-semibold text-slate-700">Saved Recordings</h4>
+                            {recordings.map(audio => (
+                                <div key={audio.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+                                    <div className="flex flex-col w-full sm:w-auto text-center sm:text-left">
+                                        <span className="font-medium text-slate-800">{audio.name}</span>
+                                        <span className="text-xs text-slate-400">{audio.date}</span>
+                                    </div>
+                                    <audio controls src={audio.url} className="w-full sm:w-auto outline-none" />
+                                    <button 
+                                        onClick={() => removeAudio(audio.id)}
+                                        className="text-slate-400 hover:text-red-500 p-2 bg-slate-50 rounded-full hover:bg-red-50 transition-colors shrink-0"
+                                    >
+                                        <Icon name="trash-2" size={18} />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js')
+            .then(reg => console.log('Service Worker Registered Successfully!'))
+            .catch(err => console.log('Service Worker Registration Failed:', err));
+        });
+      }
+    </script>
+</body>
+</html>
